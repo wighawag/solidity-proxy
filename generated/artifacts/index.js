@@ -15,4 +15,6 @@ export {Artifact_IDiamondLoupe as IDiamondLoupe} from './IDiamondLoupe.js';
 export {Artifact_IERC165 as IERC165} from './IERC165.js';
 export {Artifact_IERC173 as IERC173} from './IERC173.js';
 export {Artifact_LibDiamond as LibDiamond} from './LibDiamond.js';
+export {Artifact_Router as Router} from './Router.js';
+export {Artifact_RouterDispatch as RouterDispatch} from './RouterDispatch.js';
 export {Artifact_Router10X60 as Router10X60} from './Router10X60.js';
