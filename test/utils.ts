@@ -12,8 +12,10 @@ import {
 	type Hex,
 } from 'viem';
 
-export async function connect() {
-	const {provider} = await network.connect();
+export async function connect(hardfork?: string) {
+	const {provider} = await network.connect(
+		hardfork ? ({network: 'hardhat', override: {hardfork}} as any) : undefined,
+	);
 	const transport = custom(provider as any);
 	const publicClient = createPublicClient({transport});
 	const [account] = (await provider.request({method: 'eth_accounts'})) as Address[];
@@ -128,4 +130,38 @@ export function errorString(message: string): Hex {
 /** The ABI encoding of a Solidity `Panic(uint256)`. */
 export function panic(code: number): Hex {
 	return `0x4e487b71${code.toString(16).padStart(64, '0')}`;
+}
+
+/** Simulates a router's deployment; returns the revert data, or undefined if it would succeed. */
+export async function deployRouterRevert(
+	clients: Clients,
+	artifact: {abi: Abi; bytecode: Hex},
+	routes: Routes,
+): Promise<Hex | undefined> {
+	const args = encodeAbiParameters(
+		[
+			{
+				type: 'tuple',
+				components: [
+					{name: 'implementations', type: 'address[]'},
+					{name: 'sigMap', type: 'bytes5[]'},
+					{name: 'fallbackImplementation', type: 'address'},
+				],
+			},
+		],
+		[routes],
+	);
+	try {
+		await clients.publicClient.call({data: `${artifact.bytecode}${args.slice(2)}` as Hex, gas: 30_000_000n});
+		return undefined;
+	} catch (e: any) {
+		let cause = e;
+		while (cause && !cause.data && cause.cause) cause = cause.cause;
+		return (cause?.data?.data ?? cause?.data ?? '0x') as Hex;
+	}
+}
+
+/** The gas a call to `selector` through the router uses, as estimated. */
+export async function routeGas(clients: Clients, router: Address, selector: number): Promise<bigint> {
+	return clients.publicClient.estimateGas({to: router, data: hex4(selector), account: clients.account});
 }
