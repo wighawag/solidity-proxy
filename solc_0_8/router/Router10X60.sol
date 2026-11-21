@@ -141,9 +141,9 @@ contract Router10X60 {
 				} else if (i < 48) {
 					tmp_sigs_07 = tmp_sigs_07 | (pair << ((i - 42) * 40));
 				} else if (i < 54) {
-					tmp_sigs_07 = tmp_sigs_08 | (pair << ((i - 48) * 40));
+					tmp_sigs_08 = tmp_sigs_08 | (pair << ((i - 48) * 40));
 				} else {
-					tmp_sigs_07 = tmp_sigs_09 | (pair << ((i - 54) * 40));
+					tmp_sigs_09 = tmp_sigs_09 | (pair << ((i - 54) * 40));
 				}
 			}
 			sigs_00 = tmp_sigs_00;
@@ -166,9 +166,11 @@ contract Router10X60 {
 	fallback() external payable {
 		uint32 sig = uint32(msg.sig);
 		uint256 implementationIndex;
+		// search [left, right): an exclusive upper bound, so neither an empty table nor a
+		// selector below the smallest entry underflows
 		uint256 left = 0;
-    	uint256 right = sigs_count - 1;
-		while (left <= right) {
+		uint256 right = sigs_count;
+		while (left < right) {
 			uint256 i = (left + right) / 2;
 			uint40 pair;
 			if (i < 6) {
@@ -194,7 +196,7 @@ contract Router10X60 {
 			}
 			uint32 value = uint32(pair >> 8);
 			if (value > sig) {
-				right = i -1;
+				right = i;
 			} else if (value < sig) {
 				left = i + 1;
 			} else {
