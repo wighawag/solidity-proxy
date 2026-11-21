@@ -122,7 +122,7 @@ contract Router10X60 {
 			for (uint256 i = 0; i < numSigs; i++) {
 				uint256 pair = uint256(uint40(routes.sigMap[i]));
 				uint32 sig = uint32(pair >> 8);
-				require(lastSig < sig, "NOT_IN_ORDER");
+				require(i == 0 || lastSig < sig, "NOT_IN_ORDER");
 				lastSig = sig;
 				if (i < 6) {
 					tmp_sigs_00 = tmp_sigs_00 | (pair << (i * 40));
