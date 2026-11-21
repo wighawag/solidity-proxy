@@ -1,0 +1,5 @@
+# pnpm 11 stops an install at ERR_PNPM_IGNORED_BUILDS until every dependency with a build
+# script is either allowed or denied here. esbuild does not need its script: it gets its binary
+# from a platform package.
+allowBuilds:
+  esbuild: false

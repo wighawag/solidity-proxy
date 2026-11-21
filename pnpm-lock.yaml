@@ -26,6 +26,9 @@ importers:
       set-defaults:
         specifier: ^0.0.5
         version: 0.0.5
+      viem:
+        specifier: ^2.37.5
+        version: 2.37.5(zod@4.1.8)
 
 packages:
 
@@ -414,6 +417,7 @@ packages:
 
   eip-1193-jsonrpc-provider@0.4.3:
     resolution: {integrity: sha512-xcrz22ArOqvbXt4LHOeV5JooL8jTt/sv8WIH7MLQTn8z7fQwRDDzUECgIwZaX1Irpn/HIZGiu6YZwIoRVfPEow==}
+    deprecated: Renamed to @eip-1193/jsonrpc-provider.
 
   enquirer@2.4.1:
     resolution: {integrity: sha512-rRqJg/6gd538VHvR3PSrdRBb/1Vy2YfzHqzvbhGIQpDRKIa4FgV/54b5Q1xYSxOOwKvjXweS26E0Q+nAMwp2pQ==}

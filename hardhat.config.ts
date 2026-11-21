@@ -1,4 +1,4 @@
-import {HardhatUserConfig} from 'hardhat/config';
+import type {HardhatUserConfig} from 'hardhat/config';
 
 import HardhatDeploy from 'hardhat-deploy';
 import {addForkConfiguration, addNetworksFromEnv} from 'hardhat-deploy/helpers';

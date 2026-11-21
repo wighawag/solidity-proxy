@@ -20,10 +20,12 @@
     "hardhat-deploy": "^2.0.0-next.45",
     "ldenv": "^0.3.9",
     "rocketh": "^0.14.6",
-    "set-defaults": "^0.0.5"
+    "set-defaults": "^0.0.5",
+    "viem": "^2.37.5"
   },
   "scripts": {
     "prepare": "set-defaults .vscode && pnpm compile",
-    "compile": "hardhat --build-profile production compile"
+    "compile": "hardhat --build-profile production compile",
+    "test": "pnpm compile && node --test 'test/**/*.test.ts'"
   }
 }
