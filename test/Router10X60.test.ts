@@ -69,4 +69,18 @@ describe('Router10X60', () => {
 		assert.deepEqual(await route(clients, router, 0x00000001), {revert: errorString('UNKNOWN_METHOD')});
 		assert.deepEqual(await route(clients, router, 0xf0000000), {revert: errorString('UNKNOWN_METHOD')});
 	});
+
+	it('routes the selector 0x00000000 when it is a route', async () => {
+		const [impl, other] = await deployIdImplementations(clients, [1, 2]);
+		const router = await deployRouter(clients, artifact, {
+			implementations: [impl, other],
+			sigMap: sigMap([
+				{selector: 0x00000000, index: 0},
+				{selector: 0x00000001, index: 1},
+			]),
+			fallbackImplementation: ZERO,
+		});
+		assert.deepEqual(await route(clients, router, 0x00000000), {id: 1});
+		assert.deepEqual(await route(clients, router, 0x00000001), {id: 2});
+	});
 });
