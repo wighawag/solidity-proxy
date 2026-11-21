@@ -13,6 +13,7 @@ const config: HardhatUserConfig = {
 					optimizer: {
 						enabled: false,
 					},
+					evmVersion: 'london',
 				},
 			},
 			production: {
@@ -22,6 +23,9 @@ const config: HardhatUserConfig = {
 						enabled: true,
 						runs: 999999,
 					},
+					// no PUSH0 (Shanghai): the published artifacts deploy on every EVM chain, including
+					// one that has not activated Shanghai
+					evmVersion: 'london',
 				},
 			},
 		},
