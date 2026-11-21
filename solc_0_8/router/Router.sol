@@ -1,47 +1,79 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
-/// @title The code every Router runs, with its routes appended to it
+import {Routes, RouterRoutes} from './RouterRoutes.sol';
+
+/// @title Router for up to 256 implementations and about 1,460 selectors, verifiable anywhere
 /// @author Ronan Sandford
-/// @notice NOT DEPLOYABLE ON ITS OWN: `Router`'s constructor takes this contract's runtime code
-///  and returns it with the routes appended, as the router's own code. Its constructor reverts so
-///  that nobody deploys it bare (a bare copy would read garbage as its routes).
-/// @dev The routes are read from the end of the running code, so this code does not need to know
-///  its own length. Layout of the appended data, in order, packed:
-///   - the implementations, 20 bytes each
-///   - the sig map, 5 bytes per entry: the selector (4 bytes) then the implementation's index
-///     (1 byte), strictly increasing by selector
-///   - the fallback implementation, 20 bytes (zero for none)
-///   - the number of implementations, 2 bytes
-///   - the number of entries in the sig map, 2 bytes
-contract RouterDispatch {
-	constructor() {
-		revert('NOT_DEPLOYABLE');
+/// @notice Create an immutable route and delegate function calls to their respective
+///  implementations. The routes are checked at construction (see `RouterRoutes.check`) and kept
+///  in a data contract the router creates (its code: a STOP, then the implementations, 20 bytes
+///  each, then the sig map, 5 bytes an entry), which a lookup binary-searches with EXTCODECOPY.
+///  The limit is what a deployment can carry: on a chain with EIP-3860 (Shanghai and later), about
+///  1,460 selectors, since the constructor takes the routes ABI-encoded (32 bytes a selector) and
+///  init code is at most 49,152 bytes there; elsewhere about 4,900, under EIP-170's 24,576 bytes
+///  of code for the data contract.
+/// @dev The router's own code is its compiled runtime code with its immutables, so every block
+///  explorer verifies it, Etherscan included. Reading the data contract costs a cold account access
+///  (EIP-2929) on the first read of a transaction, about 2,600 gas, which `InlineRouter` saves by
+///  keeping the routes in its own code (verified by Sourcify and Blockscout, not by Etherscan).
+contract Router {
+	/// @notice the data contract holding the implementations and the sig map
+	address internal immutable routesData;
+	uint256 internal immutable numImplementations;
+	uint256 internal immutable numSigs;
+	address internal immutable fallbackImplementation;
+
+	/// @param routes define the routing (see `Routes`)
+	constructor(Routes memory routes) {
+		RouterRoutes.check(routes);
+		uint256 tmpNumImplementations = routes.implementations.length;
+		uint256 tmpNumSigs = routes.sigMap.length;
+		uint256 dataSize = 1 + tmpNumImplementations * 20 + tmpNumSigs * 5;
+		require(dataSize <= 24576, 'TOO_MANY_ROUTES');
+
+		// the data contract's init code: PUSH2 dataSize, DUP1, PUSH1 12, PUSH1 0, CODECOPY,
+		// PUSH1 0, RETURN (12 bytes), then its code: a STOP (so calling it does nothing) and the
+		// routes. The extra 32 bytes are the room `pack` writes into past its end.
+		bytes memory init = new bytes(12 + dataSize + 32);
+		uint256 out;
+		assembly {
+			out := add(init, 32)
+			mstore(out, or(shl(248, 0x61), or(shl(232, dataSize), shl(152, 0x80600c6000396000f300))))
+		}
+		RouterRoutes.pack(routes, out + 13);
+
+		address data;
+		assembly {
+			data := create(0, out, add(12, dataSize))
+		}
+		require(data != address(0), 'ROUTES_NOT_STORED');
+
+		routesData = data;
+		numImplementations = tmpNumImplementations;
+		numSigs = tmpNumSigs;
+		fallbackImplementation = routes.fallbackImplementation;
 	}
 
 	fallback() external payable {
+		address data = routesData;
+		uint256 implementationsCount = numImplementations;
+		uint256 sigsCount = numSigs;
+		address implementation = fallbackImplementation;
 		assembly {
-			let size := codesize()
-			// the trailer: fallback (20 bytes), implementation count (2), entry count (2)
-			codecopy(0, sub(size, 24), 24)
-			let trailer := mload(0)
-			let implementation := shr(96, trailer)
-			let numImplementations := and(shr(80, trailer), 0xffff)
-			let numSigs := and(shr(64, trailer), 0xffff)
-			let sigsStart := sub(sub(size, 24), mul(numSigs, 5))
-			let implementationsStart := sub(sigsStart, mul(numImplementations, 20))
+			let sigsStart := add(1, mul(implementationsCount, 20))
 
 			// binary search over [low, high) of the sorted sig map
 			let sig := shr(224, calldataload(0))
 			let low := 0
-			let high := numSigs
+			let high := sigsCount
 			for {
 
 			} lt(low, high) {
 
 			} {
 				let middle := shr(1, add(low, high))
-				codecopy(0, add(sigsStart, mul(middle, 5)), 5)
+				extcodecopy(data, 0, add(sigsStart, mul(middle, 5)), 5)
 				let entry := shr(216, mload(0))
 				let entrySig := shr(8, entry)
 				if lt(entrySig, sig) {
@@ -52,7 +84,7 @@ contract RouterDispatch {
 					high := middle
 					continue
 				}
-				codecopy(0, add(implementationsStart, mul(and(entry, 0xff), 20)), 20)
+				extcodecopy(data, 0, add(1, mul(and(entry, 0xff), 20)), 20)
 				implementation := shr(96, mload(0))
 				break
 			}
@@ -76,104 +108,6 @@ contract RouterDispatch {
 			default {
 				return(0, returndatasize())
 			}
-		}
-	}
-}
-
-/// @title Router for up to 256 implementations and as many selectors as fit in a contract
-/// @author Ronan Sandford
-/// @notice Create an immutable route and delegate function calls to their respective
-///  implementations. The routes are appended to the router's code, 5 bytes a selector and 20 an
-///  implementation, so the number of selectors is bounded only by what a deployment can carry:
-///  about 4,800 under EIP-170's 24,576 bytes of code, and, on a chain with EIP-3860 (Shanghai
-///  and later), about 1,460, since the constructor takes the routes ABI-encoded (32 bytes a
-///  selector) and init code is at most 49,152 bytes there. Takes the same `Routes` as
-///  Router10X60, so it is a drop-in replacement for it.
-/// @dev The deployed code is `RouterDispatch`'s runtime code followed by the routes, which is why
-///  it is longer than this contract's compiled runtime code. A lookup is a binary search reading
-///  the code with CODECOPY: no storage read and no other account touched.
-contract Router {
-	// This is the interface for routes specification
-	struct Routes {
-		address[] implementations;
-		/// The sigmap is represented as an array of entry
-		// each entry is 5 bytes
-		/// the upmost bytes are the bytes4 function selector
-		// the lowest byte represent the index in the implementation's address array provided aling
-		// This measn there is at max 256 implementation possible
-		// The entry needs to be ordered so binary search can be executed on them
-		bytes5[] sigMap;
-		address fallbackImplementation;
-	}
-
-	/// @param routes define the routing
-	///  each selector is represented by a bytes5, where the upper most bytes4 is the selector and
-	///  the lowest bytes represent the index of the implementations
-	///  implementations' addresses are given in an array
-	///  the entries must be strictly increasing (sorted, no selector twice)
-	constructor(Routes memory routes) {
-		uint256 numImplementations = routes.implementations.length;
-		uint256 numSigs = routes.sigMap.length;
-		require(numImplementations <= 256, 'MAX_IMPLEMENTATIONS_REACHED');
-		require(numImplementations > 0 || routes.fallbackImplementation != address(0), 'NO_ROUTES');
-
-		for (uint256 i = 0; i < numImplementations; i++) {
-			require(routes.implementations[i].code.length > 0, 'IMPLEMENTATION_WITHOUT_CODE');
-		}
-		if (routes.fallbackImplementation != address(0)) {
-			require(routes.fallbackImplementation.code.length > 0, 'IMPLEMENTATION_WITHOUT_CODE');
-		}
-
-		uint256 previous;
-		for (uint256 i = 0; i < numSigs; i++) {
-			uint40 entry = uint40(routes.sigMap[i]);
-			uint256 sig = entry >> 8;
-			require(i == 0 || sig > previous, 'SIGS_NOT_SORTED');
-			require((entry & 0xFF) < numImplementations, 'INVALID_IMPLEMENTATION_INDEX');
-			previous = sig;
-		}
-
-		bytes memory dispatch = type(RouterDispatch).runtimeCode;
-		uint256 codeSize = dispatch.length + numImplementations * 20 + numSigs * 5 + 24;
-		require(codeSize <= 24576, 'TOO_MANY_ROUTES');
-
-		bytes memory code = new bytes(codeSize);
-		uint256 offset = dispatch.length;
-		address[] memory implementations = routes.implementations;
-		bytes5[] memory sigMap = routes.sigMap;
-		address fallbackImplementation = routes.fallbackImplementation;
-		assembly {
-			let out := add(code, 32)
-			// the dispatch code, a word at a time (the last word may spill past it, and the
-			// routes written next overwrite the spill)
-			let src := add(dispatch, 32)
-			for {
-				let i := 0
-			} lt(i, mload(dispatch)) {
-				i := add(i, 32)
-			} {
-				mstore(add(out, i), mload(add(src, i)))
-			}
-			let p := add(out, offset)
-			for {
-				let i := 0
-			} lt(i, numImplementations) {
-				i := add(i, 1)
-			} {
-				mstore(p, shl(96, mload(add(implementations, mul(add(i, 1), 32)))))
-				p := add(p, 20)
-			}
-			for {
-				let i := 0
-			} lt(i, numSigs) {
-				i := add(i, 1)
-			} {
-				// a bytes5 in memory is left-aligned in its word
-				mstore(p, mload(add(sigMap, mul(add(i, 1), 32))))
-				p := add(p, 5)
-			}
-			mstore(p, or(or(shl(96, fallbackImplementation), shl(80, numImplementations)), shl(64, numSigs)))
-			return(out, codeSize)
 		}
 	}
 }
