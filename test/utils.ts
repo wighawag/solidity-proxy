@@ -16,7 +16,8 @@ export async function connect(hardfork?: string) {
 	const {provider} = await network.connect(
 		hardfork ? ({network: 'hardhat', override: {hardfork}} as any) : undefined,
 	);
-	const transport = custom(provider as any);
+	// no retries: a revert is an answer here, and viem would otherwise retry it with a backoff
+	const transport = custom(provider as any, {retryCount: 0});
 	const publicClient = createPublicClient({transport});
 	const [account] = (await provider.request({method: 'eth_accounts'})) as Address[];
 	const walletClient = createWalletClient({transport, account});
@@ -25,12 +26,16 @@ export async function connect(hardfork?: string) {
 
 export type Clients = Awaited<ReturnType<typeof connect>>;
 
+/** The gas the last `deployRaw` used. */
+export const lastDeployment = {gasUsed: 0n};
+
 export async function deployRaw(clients: Clients, initCode: Hex): Promise<Address> {
 	const hash = await clients.walletClient.sendTransaction({data: initCode, chain: null} as any);
 	const receipt = await clients.publicClient.waitForTransactionReceipt({hash});
 	if (receipt.status !== 'success' || !receipt.contractAddress) {
 		throw new Error(`deployment failed: ${hash}`);
 	}
+	lastDeployment.gasUsed = receipt.gasUsed;
 	return receipt.contractAddress;
 }
 
@@ -164,4 +169,54 @@ export async function deployRouterRevert(
 /** The gas a call to `selector` through the router uses, as estimated. */
 export async function routeGas(clients: Clients, router: Address, selector: number): Promise<bigint> {
 	return clients.publicClient.estimateGas({to: router, data: hex4(selector), account: clients.account});
+}
+
+/** The init code that deploys `runtime` as is. */
+export function initCodeFor(runtime: Hex): Hex {
+	const length = (runtime.length - 2) / 2;
+	if (length > 0xff) throw new Error('runtime too long for this init code');
+	return `0x60${length.toString(16).padStart(2, '0')}80600b6000396000f3${runtime.slice(2)}`;
+}
+
+/**
+ * An implementation that answers its execution context: ADDRESS, CALLER and CALLVALUE as three
+ * words, then the calldata it received, as is. Through a router it shows that the router
+ * delegatecalls (ADDRESS is the router, CALLER the original sender, the value kept) and forwards
+ * the calldata whole.
+ */
+export const ECHO_RUNTIME: Hex = '0x306000523360205234604052366000606037366060016000f3';
+
+/** An implementation that stores 0x2a at slot 1 of whoever runs it, and returns nothing. */
+export const SSTORE_RUNTIME: Hex = '0x602a60015500';
+
+/** An implementation that reverts with one word, 0xbeef. */
+export const REVERT_RUNTIME: Hex = '0x61beef60005260206000fd';
+
+/** Calls the router with arbitrary calldata and value; returns its answer or its revert. */
+export async function callRaw(
+	clients: Clients,
+	router: Address,
+	data: Hex,
+	value = 0n,
+): Promise<{data: Hex} | {revert: Hex}> {
+	try {
+		const result = await clients.publicClient.call({to: router, data, value, account: clients.account});
+		return {data: result.data ?? '0x'};
+	} catch (e: any) {
+		let cause = e;
+		while (cause && !cause.data && cause.cause) cause = cause.cause;
+		return {revert: (cause?.data?.data ?? cause?.data ?? '0x') as Hex};
+	}
+}
+
+/** A deterministic pseudo-random generator (mulberry32), for the model-based cases. */
+export function rng(seed: number) {
+	let a = seed >>> 0;
+	return () => {
+		a = (a + 0x6d2b79f5) >>> 0;
+		let t = a;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
 }
