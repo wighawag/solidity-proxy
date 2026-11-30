@@ -26,6 +26,12 @@
   "scripts": {
     "prepare": "set-defaults .vscode && pnpm compile",
     "compile": "hardhat --build-profile production compile",
-    "test": "pnpm compile && node --test 'test/**/*.test.ts'"
+    "test": "pnpm compile && node --test 'test/**/*.test.ts'",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "preinstall": "npx only-allow pnpm"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
